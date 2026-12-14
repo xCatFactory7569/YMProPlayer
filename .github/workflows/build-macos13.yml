@@ -315,6 +315,14 @@ jobs:
               changes += 1
               print(f"  patched  1x  {f}  [glassEffect compiler guard]")
 
+          # ----------------------- StoreKit tip-jar purchase() uses PurchaseAction (macOS 14+)
+          # Only the Mac App Store build uses it, so it is left out of the GitHub build.
+          TJ = "ytsplayer/ViewModel/TipJarManager.swift"
+          patch(TJ, r"(?<!#if !DIRECT_DISTRIBUTION\n)(    func purchase\(_ tier: TipTierDescriptor, purchaseAction: PurchaseAction\? = nil\) async \{)",
+                r"    #if !DIRECT_DISTRIBUTION\n\1", label="tip jar purchase() start")
+          patch(TJ, r"(?<!#endif\n)\n    func recordSuccessfulTip\(", "\n    #endif\n\n    func recordSuccessfulTip(",
+                label="tip jar purchase() end")
+
           # ---------------------------------------------------------- widget containerBackground
           # (the widget is not part of this build; nothing to do)
 
@@ -342,7 +350,8 @@ jobs:
       - name: Generate the Xcode project
         run: |
           set -euxo pipefail
-          VERSION=$(grep -m1 'MARKETING_VERSION' project.yml | sed -E 's/.*"([0-9.]+)".*/\1/')
+          VERSION=$(grep -m1 -E '^[[:space:]]*MARKETING_VERSION:[[:space:]]*"[0-9.]+"' project.yml | sed -E 's/.*"([0-9.]+)".*/\1/')
+          [ -n "$VERSION" ] || VERSION="unknown"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           xcodegen generate
 
