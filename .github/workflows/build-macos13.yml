@@ -358,7 +358,7 @@ jobs:
       - name: Build the app
         run: |
           set -o pipefail
-          xcodebuild \
+          xcodebuild -quiet \
             -project "YM Pro.xcodeproj" \
             -scheme "YM Pro Direct" \
             -configuration Direct \
@@ -378,7 +378,10 @@ jobs:
             echo "### Build errors"
             echo '```'
             if [ -f "$RUNNER_TEMP/build.log" ]; then
-              grep -E "error:|fatal error|ld: " "$RUNNER_TEMP/build.log" | sort -u | head -60 || true
+              grep -E "error:|fatal error|ld: |Undefined symbols|BUILD FAILED" "$RUNNER_TEMP/build.log" | sort -u | head -60 || true
+              echo
+              echo "----- last 40 lines of the build output -----"
+              tail -n 40 "$RUNNER_TEMP/build.log" | cut -c1-400
             else
               echo "(The build itself did not start - the problem is in an earlier step. Open that step in the log.)"
             fi
