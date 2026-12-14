@@ -63,11 +63,11 @@ jobs:
       - name: Install XcodeGen (prebuilt, no compiling)
         run: |
           set -euxo pipefail
+          retry() { for i in 1 2 3 4 5 6; do "$@" && return 0; echo "Attempt $i failed - waiting before retrying"; sleep $((i*20)); done; return 1; }
           cmake --version | head -1
           mkdir -p "$RUNNER_TEMP/xg"
           cd "$RUNNER_TEMP/xg"
-          if curl -fsSL -o xg.zip "https://github.com/yonaskolb/XcodeGen/releases/download/2.49.0/xcodegen.zip" \
-             || curl -fsSL -o xg.zip "https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip"; then
+          if retry curl -fsSL --connect-timeout 20 --max-time 120 -o xg.zip "https://github.com/yonaskolb/XcodeGen/releases/download/2.49.0/xcodegen.zip"; then
             unzip -q xg.zip
             echo "$RUNNER_TEMP/xg/xcodegen/bin" >> "$GITHUB_PATH"
             "$RUNNER_TEMP/xg/xcodegen/bin/xcodegen" --version
@@ -78,7 +78,7 @@ jobs:
 
       - name: Restore cached audio libraries
         id: depscache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: build-deps
           key: deps-x86_64-macos13-ogg${{ env.OGG_VERSION }}-flac${{ env.FLAC_VERSION }}-taglib${{ env.TAGLIB_VERSION }}-v1
@@ -99,8 +99,9 @@ jobs:
           JOBS=$(sysctl -n hw.ncpu)
 
           # --- libogg ---
-          curl -fsSL -o ogg.tar.xz "https://downloads.xiph.org/releases/ogg/libogg-${OGG_VERSION}.tar.xz" \
-            || curl -fsSL -o ogg.tar.xz "https://github.com/xiph/ogg/releases/download/v${OGG_VERSION}/libogg-${OGG_VERSION}.tar.xz"
+          retry() { for i in 1 2 3 4 5 6; do "$@" && return 0; echo "Attempt $i failed - waiting before retrying"; sleep $((i*20)); done; return 1; }
+          retry curl -fsSL --connect-timeout 20 --max-time 180 -o ogg.tar.xz "https://downloads.xiph.org/releases/ogg/libogg-${OGG_VERSION}.tar.xz" \
+            || retry curl -fsSL --connect-timeout 20 --max-time 180 -o ogg.tar.xz "https://github.com/xiph/ogg/releases/download/v${OGG_VERSION}/libogg-${OGG_VERSION}.tar.xz"
           tar xf ogg.tar.xz
           cmake -S "libogg-${OGG_VERSION}" -B ogg-build "${COMMON[@]}" \
             -DBUILD_SHARED_LIBS=OFF -DINSTALL_DOCS=OFF
@@ -108,8 +109,8 @@ jobs:
           cmake --install ogg-build
 
           # --- FLAC ---
-          curl -fsSL -o flac.tar.xz "https://downloads.xiph.org/releases/flac/flac-${FLAC_VERSION}.tar.xz" \
-            || curl -fsSL -o flac.tar.xz "https://github.com/xiph/flac/releases/download/${FLAC_VERSION}/flac-${FLAC_VERSION}.tar.xz"
+          retry curl -fsSL --connect-timeout 20 --max-time 180 -o flac.tar.xz "https://downloads.xiph.org/releases/flac/flac-${FLAC_VERSION}.tar.xz" \
+            || retry curl -fsSL --connect-timeout 20 --max-time 180 -o flac.tar.xz "https://github.com/xiph/flac/releases/download/${FLAC_VERSION}/flac-${FLAC_VERSION}.tar.xz"
           tar xf flac.tar.xz
           cmake -S "flac-${FLAC_VERSION}" -B flac-build "${COMMON[@]}" \
             -DCMAKE_PREFIX_PATH="$PREFIX" \
@@ -121,9 +122,17 @@ jobs:
           cmake --install flac-build
 
           # --- TagLib ---
-          git clone --depth 1 --branch "v${TAGLIB_VERSION}" --recurse-submodules --shallow-submodules \
-            https://github.com/taglib/taglib.git taglib-src
-          cmake -S taglib-src -B taglib-build "${COMMON[@]}" \
+          retry() { for i in 1 2 3 4 5 6; do "$@" && return 0; echo "Attempt $i failed - waiting before retrying"; sleep $((i*20)); done; return 1; }
+          TL=""
+          if retry curl -fsSL --connect-timeout 20 --max-time 180 -o taglib.tar.gz "https://taglib.org/releases/taglib-${TAGLIB_VERSION}.tar.gz" \
+             && tar xf taglib.tar.gz && [ -f "taglib-${TAGLIB_VERSION}/3rdparty/utfcpp/source/utf8.h" ]; then
+            TL="taglib-${TAGLIB_VERSION}"
+          else
+            echo "taglib.org tarball not usable - cloning from GitHub instead"
+            retry sh -c 'rm -rf taglib-src && git clone --depth 1 --branch "v${TAGLIB_VERSION}" --recurse-submodules --shallow-submodules https://github.com/taglib/taglib.git taglib-src'
+            TL="taglib-src"
+          fi
+          cmake -S "$TL" -B taglib-build "${COMMON[@]}" \
             -DBUILD_SHARED_LIBS=ON -DBUILD_TESTING=OFF -DBUILD_EXAMPLES=OFF \
             -DBUILD_BINDINGS=OFF -DWITH_ZLIB=ON
           cmake --build taglib-build -j"$JOBS"
@@ -132,6 +141,13 @@ jobs:
           ls -la "$PREFIX/lib"
           lipo -archs "$PREFIX/lib/libFLAC.a"
           lipo -archs "$PREFIX/lib/libogg.a"
+
+      - name: Save the built libraries to the cache
+        if: steps.depscache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: build-deps
+          key: deps-x86_64-macos13-ogg${{ env.OGG_VERSION }}-flac${{ env.FLAC_VERSION }}-taglib${{ env.TAGLIB_VERSION }}-v1
 
       - name: Install the libraries into the project
         run: |
@@ -149,8 +165,9 @@ jobs:
       - name: Download GRDB (database library the app needs)
         run: |
           set -euxo pipefail
+          retry() { for i in 1 2 3 4 5 6; do "$@" && return 0; echo "Attempt $i failed - waiting before retrying"; sleep $((i*20)); rm -rf GRDB; done; return 1; }
           rm -rf GRDB
-          git clone --depth 1 --branch "$GRDB_VERSION" https://github.com/groue/GRDB.swift.git GRDB
+          retry git clone --depth 1 --branch "$GRDB_VERSION" https://github.com/groue/GRDB.swift.git GRDB
           rm -rf GRDB/.git
 
       - name: Adapt the source code for macOS 13
